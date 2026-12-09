@@ -8,8 +8,10 @@ Pick your stop, choose how far ahead you want to be warned (for example 2 km), a
 
 ## Try it
 
+**Live site: https://pram01droid.github.io/bus-stop-alarm/**
+
 - **Demo on a computer:** open `index.html` in a browser and click **Try demo ride**. A simulated bus goes from Howrah Station to Salt Lake Sector V, Kolkata, and the alarm rings 2 km before the stop.
-- **Real GPS on a phone:** phones only share location with pages served over HTTPS. Host the folder somewhere like Netlify Drop or GitHub Pages and open the link on your phone.
+- **Real GPS on a phone:** open the live site on your phone, pick a stop, set a small distance and tap **Start trip**. Allow location and notifications, and keep the page open with the screen on.
 
 ## What works now
 
