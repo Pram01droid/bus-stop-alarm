@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Stop Alarm</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: full-screen map with a bottom sheet holding trip controls, like a ticket stub */
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --fg:#14201b; --muted:#5b6b64; --line:#dde4e0;
+  --accent:#0b7a55; --accent-fg:#ffffff; --alarm:#d7263d; --warn:#c77700;
+  --display:"Space Grotesk",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#0e1412; --panel:#17201c; --fg:#e7eeea; --muted:#94a59d; --line:#2a3631;
+  --accent:#2fbf8a; --accent-fg:#06140e; color-scheme:dark;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 var(--body);display:flex;flex-direction:column}
+#map{flex:1;min-height:200px}
+.sheet{background:var(--panel);border-top:1px solid var(--line);
+  padding:14px max(16px,env(safe-area-inset-left)) calc(14px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-right));
+  display:grid;gap:12px;max-height:60vh;overflow:auto}
+h1{font:700 20px/1.1 var(--display);margin:0;letter-spacing:-.01em}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.search{position:relative}
+input[type=text]{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit}
+.results{position:absolute;left:0;right:0;bottom:100%;margin-bottom:4px;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;z-index:1000;box-shadow:0 6px 24px rgba(0,0,0,.15)}
+.results button{display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--fg);font:inherit;cursor:pointer}
+.results button:hover{background:var(--bg)}
+.dest{font-weight:600}
+.hint{color:var(--muted);font-size:13px;margin:0}
+label{font-size:13px;color:var(--muted)}
+input[type=range]{flex:1;accent-color:var(--accent)}
+.km{font:700 16px var(--display);min-width:64px;text-align:right;font-variant-numeric:tabular-nums}
+.btn{padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:600 15px var(--body);cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);flex:1}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font:700 20px var(--display);font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.status{font-size:13px;padding:8px 10px;border-radius:8px;background:var(--bg);color:var(--muted)}
+.status.err{color:var(--alarm)}
+.alarm{position:fixed;inset:0;background:var(--alarm);color:#fff;z-index:5000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px max(16px,env(safe-area-inset-left))}
+.alarm h2{font:700 clamp(30px,8vw,52px)/1.05 var(--display);margin:0;text-wrap:balance}
+.alarm p{font-size:18px;margin:0}
+.alarm .btn{min-width:220px;font-size:18px;background:#fff;color:var(--alarm);border:0}
+.alarm .btn.ghost{background:transparent;color:#fff;border:2px solid #fff}
+@media (prefers-reduced-motion:no-preference){.alarm{animation:pulse 1s infinite alternate}}
+@keyframes pulse{from{background:#d7263d}to{background:#8f1022}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<section class="sheet">
+  <div class="row" style="justify-content:space-between">
+    <h1>Stop Alarm</h1>
+    <button class="btn" id="demoBtn" type="button">Try demo ride</button>
+  </div>
+
+  <div class="search">
+    <input type="text" id="q" placeholder="Where do you get off? e.g. Esplanade, Kolkata" autocomplete="off">
+    <div class="results" id="results" hidden></div>
+  </div>
+  <p class="hint" id="destLine">Search for your stop, or tap the map to drop a pin.</p>
+
+  <div class="row">
+    <label for="radius">Wake me</label>
+    <input type="range" id="radius" min="0.3" max="15" step="0.1" value="2">
+    <span class="km" id="radiusOut">2.0 km</span>
+    <label for="radius">before</label>
+  </div>
+
+  <div class="stats" id="stats" hidden>
+    <div class="stat"><span>Distance</span><b id="sDist">–</b></div>
+    <div class="stat"><span>Speed</span><b id="sSpeed">–</b></div>
+    <div class="stat"><span>ETA</span><b id="sEta">–</b></div>
+  </div>
+
+  <div class="row">
+    <button class="btn primary" id="startBtn" type="button" disabled>Start trip</button>
+    <button class="btn" id="stopBtn" type="button" hidden>End trip</button>
+  </div>
+  <div class="status" id="status">Keep this page open with the screen on during the trip. A real app would track in the background.</div>
+</section>
+
+<div class="alarm" id="alarm" hidden role="alertdialog" aria-labelledby="alarmTitle">
+  <h2 id="alarmTitle">Your stop is coming up</h2>
+  <p id="alarmText"></p>
+  <button class="btn" id="dismissBtn" type="button">I'm awake</button>
+  <button class="btn ghost" id="snoozeBtn" type="button">Remind me again at 500 m</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const map = L.map('map',{zoomControl:true}).setView([22.5726,88.3639],12);
+// Esri's free street basemap, no key needed. OSM's own tile servers refuse pages opened as local files.
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{
+  maxZoom:19,
+  attribution:'Tiles © Esri, HERE, Garmin, © OpenStreetMap contributors, and the GIS user community'
+}).addTo(map);
+
+let dest=null, destMarker=null, ring=null, meMarker=null, trail=null;
+let watchId=null, demoTimer=null, wakeLock=null;
+let alertKm=2, alarmed=false, snoozeKm=null, last=null, speedKmh=null;
+
+// ---------- distance ----------
+function haversineKm(a,b){
+  const R=6371,toR=x=>x*Math.PI/180;
+  const dLat=toR(b.lat-a.lat), dLon=toR(b.lng-a.lng);
+  const h=Math.sin(dLat/2)**2+Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+const fmtKm = km => km<1 ? Math.round(km*1000)+' m' : km.toFixed(1)+' km';
+
+// ---------- destination ----------
+function setDest(lat,lng,name){
+  dest={lat,lng,name:name||`Pin ${lat.toFixed(4)}, ${lng.toFixed(4)}`};
+  if(destMarker) destMarker.remove();
+  destMarker=L.marker([lat,lng]).addTo(map).bindPopup(dest.name);
+  drawRing();
+  $('destLine').innerHTML='';
+  const s=document.createElement('span'); s.className='dest'; s.textContent='Stop: '+dest.name;
+  $('destLine').append(s);
+  $('startBtn').disabled=false;
+}
+function drawRing(){
+  if(!dest) return;
+  if(ring) ring.remove();
+  ring=L.circle([dest.lat,dest.lng],{radius:alertKm*1000,color:'#0b7a55',weight:2,fillOpacity:.08}).addTo(map);
+}
+map.on('click',e=>{ if(watchId===null && !demoTimer) setDest(e.latlng.lat,e.latlng.lng); });
+
+function syncRadius(){
+  alertKm=+$('radius').value; $('radiusOut').textContent=alertKm.toFixed(1)+' km'; drawRing();
+}
+$('radius').addEventListener('input',syncRadius);
+// Browsers can restore the slider's old position on reload; read it so the label and the alarm match it.
+syncRadius();
+window.addEventListener('pageshow',syncRadius);
+
+// ---------- search (Photon, built on OpenStreetMap data; limited to India) ----------
+let searchT;
+$('q').addEventListener('input',e=>{
+  clearTimeout(searchT);
+  const q=e.target.value.trim();
+  if(q.length<3){ $('results').hidden=true; return; }
+  searchT=setTimeout(async()=>{
+    try{
+      const c=map.getCenter();
+      const url='https://photon.komoot.io/api/?limit=5&bbox=68,6,98,37'
+        +`&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&q=`+encodeURIComponent(q);
+      const r=await fetch(url);
+      if(!r.ok) throw new Error(r.status);
+      const list=(await r.json()).features||[];
+      const box=$('results'); box.innerHTML='';
+      list.forEach(f=>{
+        const [lon,lat]=f.geometry.coordinates, p=f.properties;
+        const short=[p.name,p.district||p.city].filter(Boolean).join(', ');
+        const full=[p.name,p.street,p.district,p.city,p.state].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', ');
+        const b=document.createElement('button'); b.type='button';
+        b.textContent=full;
+        b.onclick=()=>{ setDest(lat,lon,short||full); map.setView([lat,lon],14); box.hidden=true; $('q').value=''; };
+        box.append(b);
+      });
+      box.hidden=!list.length;
+    }catch{ setStatus('Search is unavailable right now. Tap the map to drop a pin instead.',true); }
+  },450);
+});
+
+// ---------- alarm: sound + vibration + notification ----------
+let audioCtx=null, beepTimer=null;
+function unlockAudio(){
+  if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state==='suspended') audioCtx.resume();
+}
+function beep(){
+  const t=audioCtx.currentTime;
+  [0,0.25,0.5].forEach(d=>{
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type='square'; o.frequency.value=d===0.5?1320:880;
+    g.gain.setValueAtTime(0.0001,t+d); g.gain.exponentialRampToValueAtTime(0.6,t+d+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+d+0.2);
+    o.connect(g).connect(audioCtx.destination); o.start(t+d); o.stop(t+d+0.22);
+  });
+}
+function fireAlarm(km){
+  alarmed=true;
+  $('alarmText').textContent=`${dest.name} is ${fmtKm(km)} away.`;
+  $('alarm').hidden=false;
+  if(audioCtx){ beep(); beepTimer=setInterval(beep,1100); }
+  if(navigator.vibrate) navigator.vibrate([600,300,600,300,600,300,600]);
+  if('Notification' in window && Notification.permission==='granted'){
+    try{ new Notification('Your stop is coming up',{body:$('alarmText').textContent,requireInteraction:true}); }catch{}
+  }
+}
+function silence(){
+  $('alarm').hidden=true; clearInterval(beepTimer); beepTimer=null;
+  if(navigator.vibrate) navigator.vibrate(0);
+}
+$('dismissBtn').onclick=()=>{ silence(); setStatus('Alarm dismissed. Tracking continues until you end the trip.'); };
+$('snoozeBtn').onclick=()=>{ silence(); snoozeKm=0.5; alarmed=false; setStatus('Okay, I will ring again at 500 m.'); };
+
+// ---------- position handling ----------
+function onPosition(lat,lng,speedMs){
+  const here={lat,lng}, now=Date.now();
+  if(speedMs!=null && !isNaN(speedMs)) speedKmh=speedMs*3.6;
+  else if(last){ const dt=(now-last.t)/3600000; if(dt>0) speedKmh=haversineKm(last,here)/dt; }
+  last={...here,t:now};
+
+  if(!meMarker){ meMarker=L.circleMarker([lat,lng],{radius:8,color:'#fff',weight:3,fillColor:'#2563eb',fillOpacity:1}).addTo(map); trail=L.polyline([],{color:'#2563eb',weight:4,opacity:.6}).addTo(map); map.fitBounds(L.latLngBounds([here,dest]).pad(.25)); }
+  meMarker.setLatLng([lat,lng]); trail.addLatLng([lat,lng]);
+
+  const km=haversineKm(here,dest);
+  $('sDist').textContent=fmtKm(km);
+  $('sSpeed').textContent=speedKmh!=null?Math.round(speedKmh)+' km/h':'–';
+  $('sEta').textContent=(speedKmh&&speedKmh>3)?Math.max(1,Math.round(km/speedKmh*60))+' min':'–';
+
+  const threshold = snoozeKm ?? alertKm;
+  if(!alarmed && km<=threshold){ fireAlarm(km); if(snoozeKm) snoozeKm=null; }
+}
+
+// ---------- trip control ----------
+async function beginTrip(){
+  unlockAudio(); alarmed=false; snoozeKm=null; last=null; speedKmh=null;
+  if('Notification' in window && Notification.permission==='default'){ try{ await Notification.requestPermission(); }catch{} }
+  try{ wakeLock=await navigator.wakeLock?.request('screen'); }catch{}
+  $('stats').hidden=false; $('startBtn').hidden=true; $('stopBtn').hidden=false; $('demoBtn').disabled=true;
+}
+function endTrip(){
+  if(watchId!==null){ navigator.geolocation.clearWatch(watchId); watchId=null; }
+  if(demoTimer){ clearInterval(demoTimer); demoTimer=null; }
+  try{ wakeLock?.release(); }catch{} wakeLock=null;
+  silence();
+  if(meMarker){ meMarker.remove(); meMarker=null; } if(trail){ trail.remove(); trail=null; }
+  $('stats').hidden=true; $('startBtn').hidden=false; $('stopBtn').hidden=true; $('demoBtn').disabled=false;
+  setStatus('Trip ended.');
+}
+$('stopBtn').onclick=endTrip;
+
+$('startBtn').onclick=async()=>{
+  if(!('geolocation' in navigator)){ setStatus('This browser cannot share your location. Try the demo ride instead.',true); return; }
+  await beginTrip();
+  setStatus('Waiting for GPS…');
+  watchId=navigator.geolocation.watchPosition(
+    p=>{ setStatus(`Tracking. GPS accuracy ±${Math.round(p.coords.accuracy)} m.`); onPosition(p.coords.latitude,p.coords.longitude,p.coords.speed); },
+    err=>{ setStatus(err.code===1?'Location permission was denied. Allow location for this page, or try the demo ride.':'Could not get your location: '+err.message,true); },
+    {enableHighAccuracy:true,maximumAge:5000,timeout:30000}
+  );
+};
+
+// ---------- demo: simulated bus ride, Howrah Station → Salt Lake Sector V ----------
+const demoRoute=[
+  [22.5839,88.3425],[22.5851,88.3468],[22.5800,88.3490],[22.5726,88.3508],[22.5646,88.3510],
+  [22.5660,88.3600],[22.5675,88.3700],[22.5705,88.3800],[22.5735,88.3897],[22.5760,88.4000],
+  [22.5790,88.4100],[22.5850,88.4210],[22.5800,88.4290],[22.5726,88.4339]
+];
+$('demoBtn').onclick=async()=>{
+  setDest(22.5726,88.4339,'Salt Lake Sector V (demo)');
+  await beginTrip();
+  setStatus('Demo: a simulated bus leaves Howrah Station at 25 km/h, shown 90× faster.');
+  const pts=demoRoute.map(([a,b])=>({lat:a,lng:b}));
+  let seg=0, f=0; const stepKm=25/3600*90*0.5; // 25 km/h, 90x, every 0.5 s
+  demoTimer=setInterval(()=>{
+    let move=stepKm;
+    while(move>0 && seg<pts.length-1){
+      const len=haversineKm(pts[seg],pts[seg+1]), left=len*(1-f);
+      if(move<left){ f+=move/len; move=0; } else { move-=left; seg++; f=0; }
+    }
+    if(seg>=pts.length-1){ clearInterval(demoTimer); demoTimer=null; setStatus('Demo bus has reached the stop.'); return; }
+    const a=pts[seg], b=pts[seg+1];
+    onPosition(a.lat+(b.lat-a.lat)*f, a.lng+(b.lng-a.lng)*f, 25/3.6);
+  },500);
+};
+
+function setStatus(msg,err){ const s=$('status'); s.textContent=msg; s.classList.toggle('err',!!err); }
+</script>
+</body>
+</html>
