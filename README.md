@@ -1,6 +1,6 @@
 # Stop Alarm
 
-> **🚧 Project in progress.** This is an early prototype. Things will change, and some parts are not finished or fully tested yet.
+> **Project in progress.** This is an early prototype. Things will change, and some parts are not finished or fully tested yet.
 
 A map-based alarm that wakes you up before your bus stop, on any bus, without needing to book through a particular app.
 
